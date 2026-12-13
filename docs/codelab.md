@@ -142,7 +142,8 @@ deadline_guardian supervisor --kill-at 20  # kill sensor+watchdog mid-run
 
 Read the dashboard bottom-up: the verdict line `DEADLINE MISS: 0` is
 the result the demo is built around; misses are counted, not prevented. Above it, `decision delay` is the persistence window that
-suppresses nuisance alarms (forward only if SpO2 stays below 90 and
+suppresses nuisance alarms (forward only after 20 low SpO2 samples
+are observed, about two seconds at 10 Hz, and
 hr >= 95), and `delivery deadline` is the 50 ms demo measurement
 target after an alarm is decided — measured from the deciding
 sample's timestamp, not from entry to the decision branch — with
@@ -150,8 +151,9 @@ last/worst response and headroom. Forwarded alarms update the local
 dashboard state. The watchdog is independent of the alarm; the
 sensor is not, because without fresh samples there is nothing new
 to decide on. In
-control mode the alarm is demoted below the load, so delivery misses
-become visible — same application, same load, lower FIFO priority for the alarm.
+control mode the alarm requests a lower FIFO priority below the
+load, and in the recorded control run that is where the misses
+appeared — same application, same load, lower FIFO priority for the alarm.
 
 ## Troubleshooting checklist
 

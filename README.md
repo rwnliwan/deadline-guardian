@@ -1,7 +1,7 @@
 # Deadline Guardian
 
 A patient monitor for QNX 8.0 whose alarm deadline is a contract: the
-system counts and displays every deadline violation; it does not
+system counts and displays every late alarm it processes; it does not
 prevent them.
 
 When 85-99% of monitor alarms need no action, staff learn to ignore them;
@@ -25,12 +25,14 @@ context in the corner, not the product.
 - Every forwarded alarm is timed against a 50 ms response deadline.
   The verdict line reads `DEADLINE MISS: 0` and turns red if a miss
   ever occurs.
-- A watchdog checks the sensor heartbeat. A supervisor restarts the
-  sensor and the watchdog if either is killed. The alarm path never
+- A watchdog checks the sensor heartbeat. A supervisor attempts to restart the
+  sensor and the watchdog if either is killed (the restart counter
+  counts attempts). The alarm path never
   depends on the watchdog; without sensor samples there is nothing new
   to decide on.
 - Control mode runs the same load with the alarm demoted below the
-  CPU-load processes, so the deadline misses become visible on screen.
+  CPU-load processes; in the recorded control run that is where the
+  misses appeared.
   It is the same application compared with itself.
 
 ## Platform
@@ -51,7 +53,8 @@ deadline_guardian supervisor --control    # control mode (misses)
 ```
 
 Kill the sensor and watchdog PIDs shown on the dashboard from another
-shell; the supervisor restarts both. In the recorded run the miss
+shell; the supervisor attempts to restart both. In the recorded run
+both recovered and the miss
 counter stayed at 0.
 
 ## Evidence of QNX use
@@ -79,7 +82,8 @@ MIT — see `LICENSE`.
 ## Two clocks, never mixed
 
 - **Decision delay** (~2 s): the persistence window. The filter forwards
-  an alarm only if SpO2 stays below 90 for about two seconds AND heart
+  an alarm only after 20 low SpO2 samples are observed (about two
+  seconds at 10 Hz) AND heart
   rate is at or above the HR threshold (hr >= 95) — one explainable
   rule, no model. Brief dips are
   nuisance and are suppressed and counted.
@@ -98,12 +102,13 @@ MIT — see `LICENSE`.
 
 sensor -> /dev/vitals resource manager -> alarm (filter + deadline). The alarm path
 never depends on the watchdog. The watchdog only watches the sensor
-heartbeat; the supervisor restarts sensor and watchdog if either dies.
+heartbeat; the supervisor attempts to restart sensor and watchdog if
+either dies, and its counter counts attempts, not only recoveries.
 
 The watchdog is independent of the alarm: killing it does not stop
 alarm delivery. The sensor is not independent in that way — without
 fresh samples there is nothing new to decide on, which is why the
-supervisor restarts it and the dashboard shows COMPONENT DOWN for a
+supervisor attempts to restart it and the dashboard shows COMPONENT DOWN for a
 few seconds after a component is lost.
 
 Dashboard labels are demo shorthand: "forwarded to staff" means the
@@ -114,8 +119,9 @@ FIFO priority described below.
 ## Control mode, honestly
 
 `--control` demotes the alarm process to a lower FIFO priority (10)
-below the 10 Hz sensor writer (40) and the CPU-load processes (15). It loses
-preemption, so delivery misses become visible on screen. Same
+below the 10 Hz sensor writer (40) and the CPU-load processes (15):
+it requests a lower FIFO priority, and in the recorded control run
+that is where the misses appeared. Same
 application, same load, compared only with itself.
 
 ## Results (QNX 8.0.0 x86_64 in QEMU, 45 s runs)
