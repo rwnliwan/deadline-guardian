@@ -126,3 +126,32 @@ setup; the serial console is enough for development and demos.
 - Image does not boot -> use `-kernel output/ifs.bin`, not disk-only.
 - Binary missing on target -> check `local/snippets/ifs_files.custom`
   and rebuild with `--clean`.
+
+## Build Deadline Guardian itself
+
+Clone and build with the SDP environment sourced:
+
+```sh
+git clone https://github.com/rwnliwan/deadline-guardian
+cd deadline-guardian
+source ~/qnx800/qnxsdp-env.sh
+make
+```
+
+Embed `./deadline_guardian` into your QNX image (for mkqnximage, add it
+via `local/snippets/ifs_files.custom`, rebuild with `--clean`), boot as
+in step 6, then run the supervisor. It spawns the sensor, watchdog and
+alarm processes itself:
+
+```sh
+deadline_guardian supervisor            # realtime mode
+deadline_guardian supervisor --control  # control mode (misses)
+deadline_guardian supervisor --kill-at 20  # kill sensor+watchdog mid-run
+```
+
+Read the dashboard bottom-up: the verdict line `DEADLINE MISS: 0` is the
+contract. Above it, `decision delay` is the persistence window that
+suppresses nuisance alarms, and `delivery deadline` is the 50 ms window
+after an alarm is decided, with last/worst response and headroom. In
+control mode the alarm is demoted below the load, so the miss counter
+turns red — same application, same load, different scheduling class.
