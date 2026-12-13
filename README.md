@@ -19,7 +19,7 @@ context in the corner, not the product.
   including brief nuisance artifacts (loose-probe dips).
 - A persistence + cross-signal consistency filter suppresses nuisance
   episodes and counts them on screen. Only sustained, consistent
-  episodes are forwarded as alarms to staff.
+  episodes update the local dashboard alarm state.
 - Every forwarded alarm is timed against a 50 ms response deadline.
   The verdict line reads `DEADLINE MISS: 0` and turns red if a miss
   ever occurs.
@@ -76,15 +76,18 @@ MIT — see `LICENSE`.
 
 - **Decision delay** (~2 s): the persistence window. The filter forwards
   an alarm only if SpO2 stays below 90 for about two seconds AND heart
-  rate rises with it — one explainable rule, no model. Brief dips are
+  rate is at or above the HR threshold (hr >= 95) — one explainable
+  rule, no model. Brief dips are
   nuisance and are suppressed and counted.
-- **Delivery deadline** (50 ms): once the decision is made, the alarm
-  must be actuated within 50 ms. The window follows a standalone rule,
+- **Delivery deadline** (50 ms): a demo measurement target, not a
+  code-enforced guarantee. Once the decision is made, delivery is
+  measured against 50 ms and misses are counted. The window follows a standalone rule,
   stated before measuring: half the 100 ms sample period, so a decided
   alarm is always delivered before the next sample can supersede it.
   The filter runs inside the alarm path itself, and delivery is timed
-  inside that path on one monotonic clock, from the deciding sample's
-  timestamp to the actuation timestamp. The dashboard shows window vs
+  inside that path on one monotonic clock. Measurement starts at the
+  deciding sample's timestamp (when the sample was taken), not at entry
+  to the decision branch, and ends at the actuation timestamp. The dashboard shows window vs
   actual and the remaining headroom.
 
 ## Dependency shape
@@ -93,10 +96,16 @@ sensor -> /dev/vitals resource manager -> alarm (filter + deadline). The alarm p
 never depends on the watchdog. The watchdog only watches the sensor
 heartbeat; the supervisor restarts sensor and watchdog if either dies.
 
+The watchdog is independent of the alarm: killing it does not stop
+alarm delivery. The sensor is not independent in that way — without
+fresh samples there is nothing new to decide on, which is why the
+supervisor restarts it and the dashboard shows COMPONENT DOWN until
+samples resume.
+
 ## Control mode, honestly
 
-`--control` demotes the alarm process to a non-realtime priority below
-the 10 Hz sensor writer and the CPU-load processes. It loses
+`--control` demotes the alarm process to a lower FIFO priority (10)
+below the 10 Hz sensor writer and the CPU-load processes (15). It loses
 preemption, so delivery misses become visible on screen. Same
 application, same load, compared only with itself.
 
@@ -106,7 +115,7 @@ application, same load, compared only with itself.
 | --- | --- | --- | --- | --- |
 | Realtime | 3 of 11 episodes | 8 | 0 | 3.00 ms |
 | Sensor + watchdog killed mid-run | 2 | 7 | 0 | 2.23 ms (2 supervisor restarts) |
-| Control (non-realtime alarm) | 3 | 5 | 2 | 95.46 ms |
+| Control (lower FIFO priority alarm) | 3 | 5 | 2 | 95.46 ms |
 
 Delivery deadline window: 50 ms. Decision delay (persistence
 window): about 1.9 s, shown separately on the dashboard.

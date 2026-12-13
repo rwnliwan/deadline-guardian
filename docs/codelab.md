@@ -31,15 +31,13 @@ the install path. The command-line tool lands at
 
 ## 3. Activate the licence from the command line
 
-The CLI needs your myQNX credentials. Put them in an options file
-(keep it private, delete it after install):
-
-```text
--myqnx.user
-you@example.com
--myqnx.password
-your-password
-```
+The CLI needs your myQNX credentials in an options file. Create it
+locally with your own account details, restrict its permissions
+(`chmod 600 options_file`), never commit or share it, and delete it
+as soon as installation finishes. Its format is four lines:
+`-myqnx.user`, your account email, `-myqnx.password`, and your
+password — typed by you into the local file only, never pasted into
+chat, issues, or source control.
 
 Then sync and activate:
 
@@ -142,10 +140,16 @@ deadline_guardian supervisor --kill-at 20  # kill sensor+watchdog mid-run
 
 Read the dashboard bottom-up: the verdict line `DEADLINE MISS: 0` is the
 contract. Above it, `decision delay` is the persistence window that
-suppresses nuisance alarms, and `delivery deadline` is the 50 ms window
-after an alarm is decided, with last/worst response and headroom. In
+suppresses nuisance alarms (forward only if SpO2 stays below 90 and
+hr >= 95), and `delivery deadline` is the 50 ms demo measurement
+target after an alarm is decided — measured from the deciding
+sample's timestamp, not from entry to the decision branch — with
+last/worst response and headroom. Forwarded alarms update the local
+dashboard state. The watchdog is independent of the alarm; the
+sensor is not, because without fresh samples there is nothing new
+to decide on. In
 control mode the alarm is demoted below the load, so the miss counter
-turns red — same application, same load, different scheduling class.
+turns red — same application, same load, lower FIFO priority for the alarm.
 
 ## Troubleshooting checklist
 
