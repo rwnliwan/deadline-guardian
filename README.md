@@ -3,9 +3,9 @@
 A patient monitor for QNX 8.0 whose alarm deadline is a contract.
 
 When 85-99% of monitor alarms need no action, staff learn to ignore them;
-Deadline Guardian forwards only alarms that persist, and guarantees each
-forwarded alarm is answered on time — even if its own sensor and watchdog
-die.
+Deadline Guardian forwards only alarms that persist, and measures each
+forwarded alarm's response time against a 50 ms deadline, even when its
+own sensor and watchdog are killed.
 
 ![Deadline Guardian dashboard on QNX 8.0 in QEMU](docs/dashboard.png)
 
