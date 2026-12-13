@@ -7,6 +7,8 @@ Deadline Guardian forwards only alarms that persist, and guarantees each
 forwarded alarm is answered on time — even if its own sensor and watchdog
 die.
 
+![Deadline Guardian dashboard on QNX 8.0 in QEMU](docs/dashboard.png)
+
 ## What it does
 
 One screen. The hero is the clock: deadline window vs actual response
@@ -56,9 +58,12 @@ shell; the supervisor restarts both and the miss counter stays at 0.
 - Fixed-priority preemptive scheduling via `sched_setscheduler`
   (`SCHED_FIFO`) in `deadline_guardian.c`: alarm priority 60 in
   realtime mode, demoted to 10 in control mode, CPU load at 15.
-- Separate sensor / watchdog / alarm / supervisor processes
-  communicating through POSIX shared memory (`shm_open`/`mmap`),
-  spawned and supervised with `posix_spawn`/`waitpid`.
+- A QNX resource manager at `/dev/vitals` (`resmgr_attach`,
+  `dispatch_create`): the sensor `write()`s each sample, the alarm
+  `read()`s the latest sample — QNX message passing, not polling a
+  file. Dashboard counters live in POSIX shared memory
+  (`shm_open`/`mmap`); processes are spawned and supervised with
+  `posix_spawn`/`waitpid`.
 - Runs on QNX 8.0.0 x86_64 booted in QEMU; the dashboard, forwarded /
   suppressed counters, per-alarm response times, and the
   `DEADLINE MISS` verdict line are shown live on the serial console.
@@ -84,7 +89,7 @@ MIT — see `LICENSE`.
 
 ## Dependency shape
 
-sensor -> shared state -> alarm (filter + deadline). The alarm path
+sensor -> /dev/vitals resource manager -> alarm (filter + deadline). The alarm path
 never depends on the watchdog. The watchdog only watches the sensor
 heartbeat; the supervisor restarts sensor and watchdog if either dies.
 
@@ -94,6 +99,23 @@ heartbeat; the supervisor restarts sensor and watchdog if either dies.
 the 10 Hz sensor writer and the CPU-load processes. It loses
 preemption, so delivery misses become visible on screen. Same
 application, same load, compared only with itself.
+
+## Results (QNX 8.0.0 x86_64 in QEMU, 45 s runs)
+
+| Run | Forwarded | Suppressed | Deadline misses | Worst delivery |
+| --- | --- | --- | --- | --- |
+| Realtime | 3 of 11 episodes | 8 | 0 | 3.00 ms |
+| Sensor + watchdog killed mid-run | 2 | 7 | 0 | 2.23 ms (2 supervisor restarts) |
+| Control (non-realtime alarm) | 3 | 5 | 2 | 95.46 ms |
+
+Delivery deadline window: 50 ms. Decision delay (persistence
+window): about 1.9 s, shown separately on the dashboard.
+
+## Codelab
+
+[docs/codelab.md](docs/codelab.md) — headless QNX SDP 8.0 install,
+licence activation with `qnxsoftwarecenter_clt`, and QEMU boot with
+`mkqnximage`, from the real setup used for this project.
 
 ## Demo video plan
 

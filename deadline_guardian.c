@@ -3,9 +3,11 @@
  *
  * One binary, several process modes:
  *   deadline_guardian supervisor [--control] [--seconds N]
- *   deadline_guardian sensor|watchdog|alarm|hog   (spawned by supervisor)
+ *   deadline_guardian vitalsd|sensor|watchdog|alarm|hog   (spawned by supervisor)
  *
- * Sensor streams simulated HR/SpO2 at 10 Hz into POSIX shared memory.
+ * Sensor streams simulated HR/SpO2 at 10 Hz by write() to the
+ * /dev/vitals QNX resource manager; the alarm reads samples from it.
+ * Counters/dashboard state live in POSIX shared memory.
  * Nuisance artifacts (brief SpO2 dips) are suppressed by a persistence
  * filter in the alarm process; only sustained, cross-signal-consistent
  * episodes are forwarded as alarms. Every forwarded alarm is timed
@@ -25,7 +27,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/dispatch.h>
+#include <sys/iofunc.h>
 #include <sys/mman.h>
+#include <sys/resmgr.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -105,6 +110,88 @@ static void sleep_ms(int ms) {
     nanosleep(&ts, NULL);
 }
 
+
+/* ---------------- /dev/vitals resource manager ----------------
+ * QNX message passing: the sensor write()s one sample struct per
+ * 100 ms tick; the alarm read()s the latest sample. The resource
+ * manager keeps only the newest sample (a monitor cares about now,
+ * not history). Dashboard counters stay in shared memory. */
+typedef struct {
+    uint64_t seq;
+    int hr;
+    int spo2;
+    uint64_t sample_ns;
+} dg_sample_t;
+
+static dg_sample_t latest_sample;
+static iofunc_attr_t vitals_attr;
+
+static int vitals_io_write(resmgr_context_t *ctp, io_write_t *msg,
+                           void *ocb_p) {
+    iofunc_ocb_t *ocb = ocb_p;
+    int nbytes = msg->i.nbytes;
+    if (nbytes >= (int)sizeof(dg_sample_t)) {
+        resmgr_msgread(ctp, &latest_sample, sizeof(dg_sample_t),
+                       sizeof(msg->i));
+    }
+    _IO_SET_WRITE_NBYTES(ctp, nbytes);
+    if (msg->i.nbytes > 0) ocb->attr->flags |= IOFUNC_ATTR_MTIME;
+    return _RESMGR_NPARTS(0);
+}
+
+static int vitals_io_read(resmgr_context_t *ctp, io_read_t *msg,
+                          void *ocb_p) {
+    iofunc_ocb_t *ocb = ocb_p;
+    int nbytes = msg->i.nbytes;
+    if (nbytes > (int)sizeof(dg_sample_t)) nbytes = sizeof(dg_sample_t);
+    if (nbytes > 0) {
+        MsgReply(ctp->rcvid, nbytes, &latest_sample, nbytes);
+        ocb->offset += nbytes;
+    } else {
+        MsgReply(ctp->rcvid, 0, NULL, 0);
+    }
+    return _RESMGR_NOREPLY;
+}
+
+static int run_vitalsd(void) {
+    set_priority(PRIO_SENSOR + 5);
+    dispatch_t *dpp = dispatch_create();
+    if (!dpp) { perror("dispatch_create"); return 1; }
+    resmgr_connect_funcs_t connect_funcs;
+    resmgr_io_funcs_t io_funcs;
+    iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &connect_funcs,
+                     _RESMGR_IO_NFUNCS, &io_funcs);
+    io_funcs.read = vitals_io_read;
+    io_funcs.write = vitals_io_write;
+    iofunc_attr_init(&vitals_attr, S_IFCHR | 0666, NULL, NULL);
+    resmgr_attr_t rattr;
+    memset(&rattr, 0, sizeof(rattr));
+    rattr.nparts_max = 1;
+    rattr.msg_max_size = 2048;
+    if (resmgr_attach(dpp, &rattr, "/dev/vitals", _FTYPE_ANY, 0,
+                      &connect_funcs, &io_funcs, &vitals_attr) < 0) {
+        perror("resmgr_attach /dev/vitals");
+        return 1;
+    }
+    dispatch_context_t *ctp = dispatch_context_alloc(dpp);
+    for (;;) {
+        ctp = dispatch_block(ctp);
+        if (ctp) dispatch_handler(ctp);
+    }
+    return 0;
+}
+
+static int open_vitals(int flags) {
+    int fd;
+    for (int i = 0; i < 100; i++) {
+        fd = open("/dev/vitals", flags);
+        if (fd >= 0) return fd;
+        sleep_ms(50);
+    }
+    perror("open /dev/vitals");
+    exit(1);
+}
+
 /* ---------------- sensor ----------------
  * Simulated patient: baseline HR ~72, SpO2 ~97.
  * - Nuisance artifacts: brief SpO2 dips (1-3 samples) with unchanged HR,
@@ -116,6 +203,7 @@ static int run_sensor(void) {
     st = open_state(0);
     set_priority(PRIO_SENSOR);
     st->sensor_pid = getpid();
+    int vfd = open_vitals(O_WRONLY);
     unsigned seed = (unsigned)(now_ns() ^ (uint64_t)getpid());
     uint64_t tick = 0;
     int artifact_left = 0;
@@ -138,11 +226,13 @@ static int run_sensor(void) {
             spo2 = 82 + (int)(rand_r(&seed) % 5);   /* HR unchanged */
             artifact_left--;
         }
+        dg_sample_t sample = { tick, hr, spo2, now_ns() };
+        if (write(vfd, &sample, sizeof(sample)) < 0) perror("write /dev/vitals");
         st->hr = hr;
         st->spo2 = spo2;
-        st->sample_ns = now_ns();
-        st->sensor_heartbeat_ns = st->sample_ns;
-        st->seq++;
+        st->sample_ns = sample.sample_ns;
+        st->sensor_heartbeat_ns = sample.sample_ns;
+        st->seq = tick;
         sleep_ms(1000 / SAMPLE_HZ);
     }
     return 0;
@@ -174,17 +264,22 @@ static int run_alarm(void) {
     st = open_state(0);
     set_priority(st->control_mode ? PRIO_ALARM_CONTROL : PRIO_ALARM_RT);
     st->alarm_pid = getpid();
+    int vfd = open_vitals(O_RDONLY);
     uint64_t last_seq = 0;
     int low_run = 0;
     bool in_episode = false;   /* forwarded, waiting for recovery */
     bool dip_open = false;     /* a low dip not yet classified */
     uint64_t first_low_ns = 0;
     for (;;) {
-        if (st->seq == last_seq) { sleep_ms(2); continue; }
-        last_seq = st->seq;
-        int spo2 = st->spo2;
-        int hr = st->hr;
-        uint64_t sample_ns = st->sample_ns;
+        dg_sample_t sample;
+        if (read(vfd, &sample, sizeof(sample)) != (ssize_t)sizeof(sample)) {
+            sleep_ms(2); continue;
+        }
+        if (sample.seq == last_seq) { sleep_ms(2); continue; }
+        last_seq = sample.seq;
+        int spo2 = sample.spo2;
+        int hr = sample.hr;
+        uint64_t sample_ns = sample.sample_ns;
 
         if (spo2 < SPO2_ALARM_BELOW) {
             if (!dip_open && !in_episode) { dip_open = true; first_low_ns = sample_ns; }
@@ -265,8 +360,9 @@ static void draw_dashboard(int control) {
            "         brief dips are nuisance and suppressed.\n");
     printf(" nuisance alarms suppressed: %llu\n",
            (unsigned long long)st->suppressed);
-    printf(" alarms forwarded to staff:  %llu\n",
-           (unsigned long long)st->forwarded);
+    printf(" alarms forwarded to staff:  %llu of %llu episodes\n",
+           (unsigned long long)st->forwarded,
+           (unsigned long long)(st->forwarded + st->suppressed));
     printf(" decision delay (persistence window): %.2f s\n",
            st->decision_delay_s);
     printf(" delivery deadline: %.0f ms window | last %.2f ms | worst %.2f ms"
@@ -297,6 +393,7 @@ static int run_supervisor(const char *self, int control, int seconds, int kill_a
     /* Raise supervisor priority only AFTER spawning: children must not
      * inherit FIFO 50, or the CPU-load processes would starve us. */
 
+    pid_t vitalsd = spawn_mode(self, "vitalsd");
     pid_t sensor = spawn_mode(self, "sensor");
     pid_t watchdog = spawn_mode(self, "watchdog");
     pid_t alarm = spawn_mode(self, "alarm");
@@ -318,6 +415,9 @@ static int run_supervisor(const char *self, int control, int seconds, int kill_a
             } else if (dead == watchdog) {
                 watchdog = spawn_mode(self, "watchdog");
                 st->restarts++;
+            } else if (dead == vitalsd) {
+                vitalsd = spawn_mode(self, "vitalsd");
+                st->restarts++;
             } else if (dead == alarm) {
                 alarm = spawn_mode(self, "alarm");
                 st->restarts++;
@@ -334,7 +434,7 @@ static int run_supervisor(const char *self, int control, int seconds, int kill_a
             (now_ns() - start) / 1000000000ull >= (uint64_t)seconds) break;
         sleep_ms(1000);
     }
-    pid_t all[] = { sensor, watchdog, alarm };
+    pid_t all[] = { sensor, watchdog, alarm, vitalsd };
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++)
         if (all[i] > 0) kill(all[i], SIGKILL);
     for (int i = 0; i < N_HOGS; i++)
@@ -355,6 +455,7 @@ int main(int argc, char **argv) {
             "usage: %s supervisor [--control] [--seconds N]\n", argv[0]);
         return 2;
     }
+    if (strcmp(argv[1], "vitalsd") == 0) return run_vitalsd();
     if (strcmp(argv[1], "sensor") == 0) return run_sensor();
     if (strcmp(argv[1], "watchdog") == 0) return run_watchdog();
     if (strcmp(argv[1], "alarm") == 0) return run_alarm();
