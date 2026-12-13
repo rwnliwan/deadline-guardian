@@ -118,15 +118,6 @@ Disk..."; passing the IFS with `-kernel` is the reliable path for the
 mkqnximage QEMU layout. Networking inside the guest needs host bridge
 setup; the serial console is enough for development and demos.
 
-## Troubleshooting checklist
-
-- "License key is not activated" -> run `-syncLicenseKeys -activateAll`.
-- `qcc` says no valid licence -> `licenses` file must be in
-  `~/.qnx/license/` for the compiling user.
-- Image does not boot -> use `-kernel output/ifs.bin`, not disk-only.
-- Binary missing on target -> check `local/snippets/ifs_files.custom`
-  and rebuild with `--clean`.
-
 ## Build Deadline Guardian itself
 
 Clone and build with the SDP environment sourced:
@@ -134,14 +125,14 @@ Clone and build with the SDP environment sourced:
 ```sh
 git clone https://github.com/rwnliwan/deadline-guardian
 cd deadline-guardian
-source ~/qnx800/qnxsdp-env.sh
+source ~/qnx/qnx800/qnxsdp-env.sh
 make
 ```
 
 Embed `./deadline_guardian` into your QNX image (for mkqnximage, add it
 via `local/snippets/ifs_files.custom`, rebuild with `--clean`), boot as
-in step 6, then run the supervisor. It spawns the sensor, watchdog and
-alarm processes itself:
+in step 6, then run the supervisor. It spawns the resource manager, sensor, watchdog, alarm
+and load processes itself:
 
 ```sh
 deadline_guardian supervisor            # realtime mode
@@ -155,3 +146,13 @@ suppresses nuisance alarms, and `delivery deadline` is the 50 ms window
 after an alarm is decided, with last/worst response and headroom. In
 control mode the alarm is demoted below the load, so the miss counter
 turns red — same application, same load, different scheduling class.
+
+## Troubleshooting checklist
+
+- "License key is not activated" -> run `-syncLicenseKeys -activateAll`.
+- `qcc` says no valid licence -> `licenses` file must be in
+  `~/.qnx/license/` for the compiling user.
+- Image does not boot -> use `-kernel output/ifs.bin`, not disk-only.
+- Binary missing on target -> check `local/snippets/ifs_files.custom`
+  and rebuild with `--clean`.
+
