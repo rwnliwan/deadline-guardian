@@ -1,6 +1,8 @@
 # Deadline Guardian
 
-A patient monitor for QNX 8.0 whose alarm deadline is a contract.
+A patient monitor for QNX 8.0 whose alarm deadline is a contract: the
+system counts and displays every deadline violation; it does not
+prevent them.
 
 When 85-99% of monitor alarms need no action, staff learn to ignore them;
 Deadline Guardian forwards only alarms that persist, and measures each
@@ -24,8 +26,9 @@ context in the corner, not the product.
   The verdict line reads `DEADLINE MISS: 0` and turns red if a miss
   ever occurs.
 - A watchdog checks the sensor heartbeat. A supervisor restarts the
-  sensor and the watchdog if either is killed, while the alarm keeps
-  answering on time.
+  sensor and the watchdog if either is killed. The alarm path never
+  depends on the watchdog; without sensor samples there is nothing new
+  to decide on.
 - Control mode runs the same load with the alarm demoted below the
   CPU-load processes, so the deadline misses become visible on screen.
   It is the same application compared with itself.
@@ -48,7 +51,8 @@ deadline_guardian supervisor --control    # control mode (misses)
 ```
 
 Kill the sensor and watchdog PIDs shown on the dashboard from another
-shell; the supervisor restarts both and the miss counter stays at 0.
+shell; the supervisor restarts both. In the recorded run the miss
+counter stayed at 0.
 
 ## Evidence of QNX use
 
@@ -82,8 +86,8 @@ MIT — see `LICENSE`.
 - **Delivery deadline** (50 ms): a demo measurement target, not a
   code-enforced guarantee. Once the decision is made, delivery is
   measured against 50 ms and misses are counted. The window follows a standalone rule,
-  stated before measuring: half the 100 ms sample period, so a decided
-  alarm is always delivered before the next sample can supersede it.
+  stated before measuring: half the 100 ms sample period, which is the
+  interval in which a newer sample can arrive.
   The filter runs inside the alarm path itself, and delivery is timed
   inside that path on one monotonic clock. Measurement starts at the
   deciding sample's timestamp (when the sample was taken), not at entry
@@ -99,13 +103,18 @@ heartbeat; the supervisor restarts sensor and watchdog if either dies.
 The watchdog is independent of the alarm: killing it does not stop
 alarm delivery. The sensor is not independent in that way — without
 fresh samples there is nothing new to decide on, which is why the
-supervisor restarts it and the dashboard shows COMPONENT DOWN until
-samples resume.
+supervisor restarts it and the dashboard shows COMPONENT DOWN for a
+few seconds after a component is lost.
+
+Dashboard labels are demo shorthand: "forwarded to staff" means the
+alarm state is raised locally and nothing leaves the device, "HR rises"
+means the HR threshold check above, and "non-realtime" means the lower
+FIFO priority described below.
 
 ## Control mode, honestly
 
 `--control` demotes the alarm process to a lower FIFO priority (10)
-below the 10 Hz sensor writer and the CPU-load processes (15). It loses
+below the 10 Hz sensor writer (40) and the CPU-load processes (15). It loses
 preemption, so delivery misses become visible on screen. Same
 application, same load, compared only with itself.
 

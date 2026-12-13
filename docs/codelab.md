@@ -32,9 +32,11 @@ the install path. The command-line tool lands at
 ## 3. Activate the licence from the command line
 
 The CLI needs your myQNX credentials in an options file. Create it
-locally with your own account details, restrict its permissions
-(`chmod 600 options_file`), never commit or share it, and delete it
-as soon as installation finishes. Its format is four lines:
+locally with your own account details, owner-only from the start
+(`umask 077` before creating it, then `chmod 600 options_file`), keep
+it outside any checkout and outside synced or backed-up folders, never
+commit or share it, and delete it as soon as installation finishes —
+whether it succeeds, fails, or is interrupted. Its format is four lines:
 `-myqnx.user`, your account email, `-myqnx.password`, and your
 password — typed by you into the local file only, never pasted into
 chat, issues, or source control.
@@ -138,8 +140,8 @@ deadline_guardian supervisor --control  # control mode (misses)
 deadline_guardian supervisor --kill-at 20  # kill sensor+watchdog mid-run
 ```
 
-Read the dashboard bottom-up: the verdict line `DEADLINE MISS: 0` is the
-contract. Above it, `decision delay` is the persistence window that
+Read the dashboard bottom-up: the verdict line `DEADLINE MISS: 0` is
+the result the demo is built around; misses are counted, not prevented. Above it, `decision delay` is the persistence window that
 suppresses nuisance alarms (forward only if SpO2 stays below 90 and
 hr >= 95), and `delivery deadline` is the 50 ms demo measurement
 target after an alarm is decided — measured from the deciding
@@ -148,8 +150,8 @@ last/worst response and headroom. Forwarded alarms update the local
 dashboard state. The watchdog is independent of the alarm; the
 sensor is not, because without fresh samples there is nothing new
 to decide on. In
-control mode the alarm is demoted below the load, so the miss counter
-turns red — same application, same load, lower FIFO priority for the alarm.
+control mode the alarm is demoted below the load, so delivery misses
+become visible — same application, same load, lower FIFO priority for the alarm.
 
 ## Troubleshooting checklist
 
