@@ -1,0 +1,101 @@
+# Deadline Guardian
+
+A patient monitor for QNX 8.0 whose alarm deadline is a contract.
+
+When 85-99% of monitor alarms need no action, staff learn to ignore them;
+Deadline Guardian forwards only alarms that persist, and guarantees each
+forwarded alarm is answered on time — even if its own sensor and watchdog
+die.
+
+## What it does
+
+One screen. The hero is the clock: deadline window vs actual response
+time, a deadline-miss counter, and process health. Vital signs are
+context in the corner, not the product.
+
+- A sensor process streams simulated heart rate / SpO2 at 10 Hz,
+  including brief nuisance artifacts (loose-probe dips).
+- A persistence + cross-signal consistency filter suppresses nuisance
+  episodes and counts them on screen. Only sustained, consistent
+  episodes are forwarded as alarms to staff.
+- Every forwarded alarm is timed against a 50 ms response deadline.
+  The verdict line reads `DEADLINE MISS: 0` and turns red if a miss
+  ever occurs.
+- A watchdog checks the sensor heartbeat. A supervisor restarts the
+  sensor and the watchdog if either is killed, while the alarm keeps
+  answering on time.
+- Control mode runs the same load with the alarm demoted below the
+  CPU-load processes, so the deadline misses become visible on screen.
+  It is the same application compared with itself.
+
+## Platform
+
+- QNX version: QNX 8.0.0 (QNX SDP 8.0, QNX Everywhere non-commercial)
+- Target: x86_64 in QEMU (`qemu-system-x86_64 -cpu max -smp 2`)
+- Toolchain: `qcc` 12.2.0, `-Vgcc_ntox86_64`
+
+## Build and run
+
+```sh
+source <qnx-sdp-8.0>/qnxsdp-env.sh
+make
+# embed ./deadline_guardian into a QNX image (e.g. mkqnximage
+# local/snippets/ifs_files.custom), boot QEMU, then on the target:
+deadline_guardian supervisor              # realtime mode
+deadline_guardian supervisor --control    # control mode (misses)
+```
+
+Kill the sensor and watchdog PIDs shown on the dashboard from another
+shell; the supervisor restarts both and the miss counter stays at 0.
+
+## Evidence of QNX use
+
+- Built with the QNX SDP 8.0 toolchain (`qcc -Vgcc_ntox86_64`, see
+  `Makefile`); the binary is a QNX x86_64 ELF using the QNX dynamic
+  loader.
+- Fixed-priority preemptive scheduling via `sched_setscheduler`
+  (`SCHED_FIFO`) in `deadline_guardian.c`: alarm priority 60 in
+  realtime mode, demoted to 10 in control mode, CPU load at 15.
+- Separate sensor / watchdog / alarm / supervisor processes
+  communicating through POSIX shared memory (`shm_open`/`mmap`),
+  spawned and supervised with `posix_spawn`/`waitpid`.
+- Runs on QNX 8.0.0 x86_64 booted in QEMU; the dashboard, forwarded /
+  suppressed counters, per-alarm response times, and the
+  `DEADLINE MISS` verdict line are shown live on the serial console.
+
+## Licence
+
+MIT — see `LICENSE`.
+
+## Two clocks, never mixed
+
+- **Decision delay** (~2 s): the persistence window. The filter forwards
+  an alarm only if SpO2 stays below 90 for about two seconds AND heart
+  rate rises with it — one explainable rule, no model. Brief dips are
+  nuisance and are suppressed and counted.
+- **Delivery deadline** (50 ms): once the decision is made, the alarm
+  must be actuated within 50 ms. The window follows a standalone rule,
+  stated before measuring: half the 100 ms sample period, so a decided
+  alarm is always delivered before the next sample can supersede it.
+  The filter runs inside the alarm path itself, and delivery is timed
+  inside that path on one monotonic clock, from the deciding sample's
+  timestamp to the actuation timestamp. The dashboard shows window vs
+  actual and the remaining headroom.
+
+## Dependency shape
+
+sensor -> shared state -> alarm (filter + deadline). The alarm path
+never depends on the watchdog. The watchdog only watches the sensor
+heartbeat; the supervisor restarts sensor and watchdog if either dies.
+
+## Control mode, honestly
+
+`--control` demotes the alarm process to a non-realtime priority below
+the 10 Hz sensor writer and the CPU-load processes. It loses
+preemption, so delivery misses become visible on screen. Same
+application, same load, compared only with itself.
+
+## Demo video plan
+
+Target length 2:40-2:50. Boot shot 8-10 s, then monitoring, kill
+sensor + watchdog, recovery, control run, closing verdict line.
